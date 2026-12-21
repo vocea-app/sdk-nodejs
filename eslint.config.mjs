@@ -3,7 +3,7 @@ import eslint from "@eslint/js";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist/**", "coverage/**", "node_modules/**"] },
+  { ignores: ["dist/**", "coverage/**", "node_modules/**", "scripts/**"] },
   eslint.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
   {
@@ -28,6 +28,13 @@ export default tseslint.config(
       "@typescript-eslint/no-unsafe-assignment": "off",
       "@typescript-eslint/no-unsafe-member-access": "off",
       "@typescript-eslint/no-unsafe-argument": "off",
+      "@typescript-eslint/no-unsafe-return": "off",
+      // Los `!` y los casts de las pruebas son deliberados (el tsconfig no activa noUncheckedIndexedAccess).
+      "@typescript-eslint/no-unnecessary-type-assertion": "off",
+      // Los fetch/handlers falsos son async por contrato aunque no esperen nada.
+      "@typescript-eslint/require-await": "off",
+      // `Rec.json()` devuelve `any` a propósito: las pruebas afirman sobre cuerpos arbitrarios.
+      "@typescript-eslint/no-explicit-any": "off",
     },
   },
   {

@@ -1,33 +1,32 @@
 #!/bin/sh
-# Verifica que el paquete construido se puede consumir en los dos formatos que
-# declara package.json. Un fallo aquí no lo detecta ningún test sobre src/.
+# Verifica que el paquete construido se puede consumir en los dos formatos que declara
+# package.json (CJS y ESM), con sus tipos, y que hace lo esencial sin red (scripts/smoke-dist.cjs).
+# Un fallo aquí no lo detecta ningún test sobre src/.
+#
+# Con --no-build se salta la compilación y usa el dist/ que ya existe: el CI lo usa en Node 18 y 20
+# (donde vitest no corre) después de construir con Node 22.
 set -eu
 
 cd "$(dirname "$0")/.."
 
-pnpm run build
+if [ "${1:-}" != "--no-build" ]; then
+  pnpm run build
+fi
 
 echo "→ Comprobando require() (CJS, campo main)"
-node -e "
-const { VoceaClient, VoceaError } = require('./dist/index.js');
-if (typeof VoceaClient !== 'function') throw new Error('VoceaClient no es exportado en CJS');
-if (typeof VoceaError !== 'function') throw new Error('VoceaError no es exportado en CJS');
-const c = new VoceaClient({ apiKey: 'vca_test' });
-if (!c.models) throw new Error('falta el recurso models en CJS');
-console.log('  CJS ok');
-"
+node scripts/smoke-dist.cjs cjs
 
 echo "→ Comprobando import (ESM, campo module)"
-node --input-type=module -e "
-import { VoceaClient, VoceaError } from './dist/index.mjs';
-if (typeof VoceaClient !== 'function') throw new Error('VoceaClient no es exportado en ESM');
-if (typeof VoceaError !== 'function') throw new Error('VoceaError no es exportado en ESM');
-const c = new VoceaClient({ apiKey: 'vca_test' });
-if (!c.models) throw new Error('falta el recurso models en ESM');
-console.log('  ESM ok');
-"
+node scripts/smoke-dist.cjs esm
 
 echo "→ Comprobando que existen las declaraciones de tipos"
 test -f dist/index.d.ts || { echo "falta dist/index.d.ts"; exit 1; }
 test -f dist/index.d.mts || { echo "falta dist/index.d.mts"; exit 1; }
 echo "  tipos ok"
+
+echo "→ Comprobando que el paquete no arrastra dependencias de ejecución"
+node -e "
+const p = require('./package.json');
+if (p.dependencies && Object.keys(p.dependencies).length) { console.error('hay dependencias de ejecución'); process.exit(1); }
+console.log('  sin dependencias ok');
+"
