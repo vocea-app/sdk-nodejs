@@ -1,782 +1,494 @@
 # @vocea.app/sdk
 
-Official Vocea SDK for Node.js and TypeScript. Provides text-to-speech generation, voice cloning, speech-to-text transcription, and account management through the Vocea API.
+SDK oficial de Vocea para Node.js y TypeScript. **Una sola clave de API de organización** da acceso a la
+cuenta (saldo y pagos), a **Speech** (voces, audio, transcripción) y a **Calls** (agentes de voz y campañas),
+con el mismo cliente, los mismos errores y los mismos reintentos.
 
-## Requirements
-
-- Node.js 18 or higher
-
-The published package only relies on `fetch`, `FormData` and `Blob`, all present
-since Node 18, so `engines.node` in `package.json` stays at `>=18`. Developing
-the SDK itself is stricter: the test suite (Vitest 5) requires Node 22.12+ —
-ESLint 10 alone would tolerate 20.19+, but Vitest is the binding constraint.
-`.nvmrc` pins the exact version (22) used to develop and test this
-repository — run `nvm use` before `pnpm install` if you're contributing.
-
-## Installation
-
-```bash
-npm install @vocea.app/sdk
-# or
-bun add @vocea.app/sdk
-```
-
-## Table of Contents
-
-- [Setup](#setup)
-- [Authentication](#authentication-voceaauth)
-- [Users](#users-voceausers)
-- [Voices](#voices-voceavoices)
-- [Text-to-Speech](#text-to-speech-voceaaudios)
-- [Speech-to-Text](#speech-to-text-voceastt)
-- [Balance](#balance-voceabalance)
-- [Error Handling](#error-handling)
-- [TypeScript Types](#typescript-types)
-
----
-
-## Setup
-
-Create a client instance with your API key. You can generate one from your Vocea dashboard or programmatically via `vocea.users.createApiKey()`.
-
-```typescript
+```ts
 import { VoceaClient } from "@vocea.app/sdk";
 
+const vocea = new VoceaClient({ apiKey: process.env.VOCEA_API_KEY });
+const audio = await vocea.speech.audios.generate({ text: "Hola.", language_code: "es-ES", provider_voice_id: "…" });
+console.log(audio.audioUrl, audio.balanceConsumed);
+```
+
+- Cero dependencias de ejecución. ESM y CommonJS, con tipos.
+- Node.js **18 o superior**, **solo servidor**: una clave de organización no debe ir a un navegador.
+- Versión 1.0. Si vienes de la 0.x, lee [la migración](#migración-de-0x-a-10): las claves personales de 0.x ya no funcionan.
+
+## Contenido
+
+- [Instalación](#instalación)
+- [Crear una clave](#crear-una-clave)
+- [Configuración del cliente](#configuración-del-cliente)
+- [Cómo encuentra los servidores (descubrimiento)](#cómo-encuentra-los-servidores-descubrimiento)
+- [Cuenta (`vocea.account`)](#cuenta-voceaaccount)
+- [Speech (`vocea.speech`)](#speech-voceaspeech)
+- [Calls (`vocea.calls`)](#calls-voceacalls)
+- [Webhooks de Calls](#webhooks-de-calls)
+- [Opciones por petición](#opciones-por-petición)
+- [Paginación](#paginación)
+- [Subidas y descargas](#subidas-y-descargas)
+- [Reintentos e idempotencia](#reintentos-e-idempotencia)
+- [Errores](#errores)
+- [Puerta genérica (`vocea.request`)](#puerta-genérica-vocearequest)
+- [Ámbitos de la clave](#ámbitos-de-la-clave)
+- [Desarrollo y pruebas](#desarrollo-y-pruebas)
+- [Migración de 0.x a 1.0](#migración-de-0x-a-10)
+
+## Instalación
+
+```sh
+npm install @vocea.app/sdk
+# o
+pnpm add @vocea.app/sdk
+```
+
+## Crear una clave
+
+Las claves se crean en la web de la cuenta (**Organización → Claves de API**), las crea un `owner` o `admin`
+y llevan **ámbitos**: solo pueden lo que marques. Tienen la forma `vca_` + 64 caracteres hexadecimales y se
+muestran una sola vez. La clave actúa como la persona que la creó, con su rol **actual**: si esa persona
+deja de ser `owner` o `admin`, la clave deja de valer (`401`).
+
+El SDK envía siempre `Authorization: Bearer <clave>`. La clave nunca aparece en `toString`, `JSON.stringify`,
+`util.inspect`, mensajes de error ni registros (se muestra como `vca_xxxxxxxx…`).
+
+## Configuración del cliente
+
+```ts
 const vocea = new VoceaClient({
-  apiKey: "vca_your_api_key_here",
+  apiKey: process.env.VOCEA_API_KEY,          // opcional si existe VOCEA_API_KEY
+  accountUrl: "https://qa-account.vocea.app", // opcional; por omisión VOCEA_ACCOUNT_URL o https://account.vocea.app
+  timeoutMs: 120_000,                          // por petición, de extremo a extremo (120 s por omisión)
+  maxRetries: 2,                               // reintentos (0 los desactiva)
+  appInfo: "mi-app/1.2.3",                     // se añade al User-Agent
+  fetch: customFetch,                          // transporte propio (pruebas, proxies)
 });
 ```
 
-**Options:**
+| Opción | Regla |
+|---|---|
+| `apiKey` | Argumento > `VOCEA_API_KEY`. Vacía, ausente o sin el prefijo `vca_` ⇒ `VoceaConfigError` **al construir**. |
+| `accountUrl` | Argumento > `VOCEA_ACCOUNT_URL` > `https://account.vocea.app`. Debe ser `https://` (se admite `http://` solo hacia `localhost`, `127.0.0.1` o `[::1]`, para pruebas). |
+| `timeoutMs` | 120 000 por omisión: generar un audio largo o clonar una voz supera el minuto. |
+| `maxRetries` | 2 por omisión (hasta 3 intentos). Ver [Reintentos](#reintentos-e-idempotencia). |
 
-| Option    | Type     | Required | Description                                                     |
-| --------- | -------- | -------- | --------------------------------------------------------------- |
-| `apiKey`  | `string` | Yes      | Your API key (starts with `vca_`)                               |
-| `baseUrl` | `string` | No       | Override the API base URL (default: `https://vocea.app/api/v1`) |
+Construir el cliente **no hace red**. `VoceaClient` también expone `discovery()`, `refreshDiscovery()`,
+`products()`, `request()` y `webhooks.verify()`.
 
----
+## Cómo encuentra los servidores (descubrimiento)
 
-## Authentication (`vocea.auth`)
+El único host escrito en el SDK es `https://account.vocea.app`. De ahí se lee
+`GET /.well-known/vocea.json` (público, sin clave), que dice dónde está la API de la cuenta y de cada
+producto. No hay ningún host de respaldo en el código.
 
-These methods handle account creation and session management.
+- Se pide **perezosamente**, en la primera llamada, y se guarda en memoria el tiempo que diga `Cache-Control`
+  (entre 30 s y 1 h; 300 s si no lo dice), revalidando con `ETag`.
+- Una sola petición en vuelo: 50 llamadas concurrentes hacen un único `GET`.
+- Si la cuenta no responde al revalidar, se sigue con la copia caducada hasta 24 h. Sin copia ⇒ `VoceaDiscoveryError`.
+- Si una petición a un producto falla **antes de enviarse** (DNS o conexión rechazada), se vuelve a leer el
+  descubrimiento una vez y se reintenta en la base nueva: mover un host no rompe a nadie.
+- Un producto que el documento no lista da `VoceaProductUnavailableError` (no es un error HTTP). Se vuelve a
+  mirar en cada llamada, así que uno que reaparece funciona sin reiniciar.
 
-### Register a new account
-
-```typescript
-await vocea.auth.register({
-  full_name: "María García",
-  email: "maria@example.com",
-  password: "securePassword123",
-  birth_year: 1990,
-  referral_code: "FRIEND2024", // optional
-  accept_terms: true, // only if the person has accepted the Terms — see below
-});
-// Returns: { message: "Registration successful" }
+```ts
+const doc = await vocea.discovery();     // { version, account, products[] }
+const products = await vocea.products(); // [{ code: "speech", api_base_url, … }, …]
+await vocea.refreshDiscovery();          // saltándose la caché
 ```
 
-#### Accepting the Terms of Service
+## Cuenta (`vocea.account`)
 
-Vocea Speech is moving to require the person who signs up to expressly accept
-the **Terms of Service and the Privacy Policy of Vocea**. The SDK supports this
-with the optional `accept_terms` option:
+Solo estas rutas de la cuenta aceptan una clave. Gestión de claves, perfil, miembros, organizaciones,
+invitaciones y afiliados **no** existen con clave (se hacen en la web: `403 api_key_not_allowed`).
 
-- Pass `accept_terms: true` **only** when the person has read and accepted the
-  Terms of Service and the Privacy Policy. Accepting is an act of the person:
-  the SDK never accepts on their behalf and there is no default value. Any
-  value other than `true` (including leaving it out) sends nothing.
-- When `accept_terms` is `true`, the request carries `accept_terms: true`. When
-  it is not passed, the request body is exactly what it was before, so this
-  version keeps working against a backend that does not know the field yet.
-- While the backend does not require it, `accept_terms` is optional. Once it
-  does, registering without it fails with a `VoceaError` (HTTP 400/422) whose
-  message is the server's: *"Debes aceptar los Términos de Servicio y la
-  Política de Privacidad"*.
+```ts
+const me = await vocea.account.me();                  // quién es la clave
+const orgId = await vocea.account.organizationId();   // la organización de la clave (se guarda)
 
-```typescript
-try {
-  await vocea.auth.register({ /* ... */ }); // without accept_terms
-} catch (err) {
-  if (err instanceof VoceaError && (err.statusCode === 400 || err.statusCode === 422)) {
-    console.error(err.message); // includes the server's message about the Terms
-  }
-}
+const wallet = await vocea.account.wallet.get();      // { available_usd: "12.50", held_usd, status, … }
+const page = await vocea.account.wallet.listTransactions({ pageSize: 20, product: "speech", type: "consumption" });
+for await (const t of vocea.account.wallet.listTransactionsAll({ product: "calls" })) { /* … */ }
+const holds = await vocea.account.wallet.listHolds({ status: "active" });
+const workspaces = await vocea.account.wallet.listWorkspaces();
+
+const packages = await vocea.account.billing.listPackages();
+const { checkout_url } = await vocea.account.billing.createCheckout({ packageId: packages[0].id });
 ```
 
-### Log in
+- Los importes de la cuenta y de Calls llegan como **cadena decimal** (`"0.45000000"`): el SDK no los convierte.
+- `organizationId` es opcional en cada método; otra distinta de la de la clave da `404 organization_not_found`.
+- `createCheckout` no cobra: devuelve la URL de pago de Lemon Squeezy que abre una persona. Exige que quien creó
+  la clave sea `owner`.
+- Límite de la cuenta: 300 peticiones/min por clave (`429 rate_limited` con `Retry-After`).
 
-```typescript
-const session = await vocea.auth.login({
-  email: "maria@example.com",
-  password: "securePassword123",
-});
+## Speech (`vocea.speech`)
 
-console.log(session.access_token); // bearer token for API requests
-console.log(session.user.id);
-console.log(session.user.email);
-```
+```ts
+import { standardParams } from "@vocea.app/sdk";
 
-### Verify email address
+// 1. Elegir una voz del catálogo de los proveedores
+const { items } = await vocea.speech.voices.explore({ languageCode: "es", limit: 20 });
+const voice = items.find((v) => v.source === "provider");
 
-After registration, the user receives a verification email containing a token.
-
-```typescript
-await vocea.auth.verifyEmail("token-from-email");
-```
-
-### Resend verification email
-
-```typescript
-await vocea.auth.resendVerification("maria@example.com");
-```
-
-### Request a password reset
-
-```typescript
-await vocea.auth.forgotPassword("maria@example.com");
-// Sends a reset email with a one-time token
-```
-
-### Reset password
-
-```typescript
-await vocea.auth.resetPassword("token-from-email", "newSecurePassword456");
-```
-
-### Log out
-
-```typescript
-await vocea.auth.logout();
-```
-
----
-
-## Users (`vocea.users`)
-
-Manage the authenticated user's profile, balance, and API keys.
-
-### Get your profile
-
-```typescript
-const user = await vocea.users.me();
-
-console.log(user.id);
-console.log(user.email);
-console.log(user.fullName);
-console.log(user.preferredLanguage); // e.g. "es"
-console.log(user.balance); // USD, same value as vocea.users.balance()
-```
-
-The profile comes back in **camelCase** (`fullName`, `preferredLanguage`). The
-request bodies you send — `auth.register()` and `users.update()` — stay in
-snake_case, because that is what the API validates. Both shapes are correct;
-they are simply not the same shape. (`auth.register()` also
-takes `accept_terms`, see below.)
-
-### Update your profile
-
-```typescript
-const updated = await vocea.users.update({
-  full_name: "María García López", // request body: snake_case
-  preferred_language: "en",
-});
-
-console.log(updated.fullName); // response: camelCase
-```
-
-### Check your balance
-
-The balance is a USD amount with up to 8 decimal places, not a whole number of
-tokens: a single short generation can cost fractions of a cent.
-
-```typescript
-const { balance } = await vocea.users.balance();
-console.log(balance); // e.g. 10.42544375
-```
-
-### Manage your API key
-
-```typescript
-// Check whether you already have an API key
-const status = await vocea.users.apiKeyStatus();
-console.log(status.hasApiKey); // true or false
-
-// Generate a new API key (replaces any existing key)
-const { apiKey } = await vocea.users.createApiKey();
-console.log(apiKey); // "vca_..."  — save this, it will not be shown again
-
-// Delete your API key
-await vocea.users.deleteApiKey();
-```
-
-### Delete your account
-
-```typescript
-await vocea.users.deleteAccount();
-```
-
----
-
-## Voices (`vocea.voices`)
-
-Clone voices from audio samples and manage your voice library.
-
-### List your voices
-
-```typescript
-const result = await vocea.voices.list({ page: 1, limit: 20 });
-
-console.log(result.total); // total number of voices
-console.log(result.page);
-console.log(result.limit);
-
-for (const voice of result.items) {
-  console.log(voice.id, voice.name, voice.status);
-}
-```
-
-### List public voices
-
-Browse voices shared by the community. Filter by country, region, or age range.
-
-```typescript
-// All public voices
-const all = await vocea.voices.listPublic();
-
-// Filtered
-const filtered = await vocea.voices.listPublic({
-  countryId: "uuid-of-country",
-  regionId: "uuid-of-region",
-  ageRange: "adult", // "young" | "adult" | "senior"
-  page: 1,
-  limit: 10,
-});
-```
-
-### Get a single voice
-
-```typescript
-const voice = await vocea.voices.get("voice-uuid");
-
-console.log(voice.id);
-console.log(voice.name);
-console.log(voice.status);          // "pending" | "active" | "failed"
-console.log(voice.failureReason);   // set if status is "failed"
-console.log(voice.isPublic);
-console.log(voice.isFavorited);
-console.log(voice.favoritesCount);
-console.log(voice.timesUsed);
-console.log(voice.balanceEarnedTotal);
-```
-
-### Clone a voice
-
-Upload one or more audio samples to create a new cloned voice. The voice starts with `status: "pending"` while it is being processed and transitions to `"active"` when ready.
-
-`providerIds` is required: pick at least one provider to clone into. Each one
-gives you the voice at that quality tier, and you can pass several to have the
-same voice available in more than one. Get the ids from `vocea.providers.list()`.
-
-```typescript
-import { readFileSync } from "fs";
-
-// Single sample, single provider
-const voice = await vocea.voices.clone({
-  name: "My Voice",
-  audio_sample: new Blob([readFileSync("sample.mp3")], { type: "audio/mpeg" }),
-  providerIds: ["provider-uuid"],                  // required, at least one
-  language_code: "es",                             // optional, helps the model
-  sample_text: "Hola, esta es una frase de muestra.", // optional
-});
-
-console.log(voice.id);
-console.log(voice.status); // "pending" — poll until it becomes "active"
-```
-
-```typescript
-// Multiple samples produce better quality; multiple providers give you the
-// same voice in several tiers.
-const voice = await vocea.voices.clone({
-  name: "My Voice HD",
-  audio_sample: [
-    new Blob([readFileSync("sample1.mp3")], { type: "audio/mpeg" }),
-    new Blob([readFileSync("sample2.mp3")], { type: "audio/mpeg" }),
-    new Blob([readFileSync("sample3.mp3")], { type: "audio/mpeg" }),
-  ],
-  providerIds: ["provider-a", "provider-b"],
-});
-```
-
-Omitting `providerIds` returns `400 PROVIDERS_REQUIRED`, and an unknown or
-inactive id returns `400 PROVIDER_NOT_AVAILABLE`.
-
-### Advanced generation parameters
-
-Each quality tier accepts its own parameters. Sending one that does not belong
-to the tier returns `400 INVALID_ADVANCED_PARAMS` naming the offending key —
-previously unknown keys were dropped silently and the audio came back with
-default settings.
-
-| Tier                  | Parameter        | Range                    | Default |
-|-----------------------|------------------|--------------------------|---------|
-| `standard` (Inworld)  | `expressiveness` | 0–100                    | 50      |
-| `premium` (Minimax)   | `pitch`          | −12 to 12, **integer**   | 0       |
-|                       | `volume`         | 0–100                    | 50      |
-|                       | `emotion`        | see the emotion table    | neutral |
-| `studio` (ElevenLabs) | `stability`      | 0–100                    | 50      |
-|                       | `clarity`        | 0–100                    | 75      |
-|                       | `style`          | 0–100                    | 0       |
-
-Everything is on a 0–100 scale and the API converts it to each provider's native
-range. `pitch` is the one exception: it is a real semitone count, not a
-percentage, so it runs from −12 to 12 and must be a whole number.
-
-```typescript
-const audio = await vocea.audios.generate({
-  voice_id: "voice-uuid",
-  tts_model_id: "model-uuid",
+// 2. Generar y descargar el audio
+const audio = await vocea.speech.audios.generate({
   text: "Hola, ¿cómo estás?",
-  speed: 1.0,                                   // 0.5–1.5, every tier
-  advanced_params: { stability: 40, clarity: 80 }, // studio voice
+  language_code: "es-ES",
+  provider_voice_id: voice.id,             // o voice_id (una voz tuya): exactamente uno
+  speed: 1.0,                               // 0,5–1,5
+  advanced_params: standardParams({ expressiveness: 70 }),
 });
+const res = await vocea.speech.audios.download(audio.id);
+await fs.promises.writeFile("hola.mp3", Buffer.from(await res.arrayBuffer()));
+
+// 3. Transcribir
+const t = await vocea.speech.stt.transcribe(await fs.promises.readFile("nota.ogg"), { language: "es-CO" });
 ```
 
-### Rename a voice
+| Recurso | Métodos |
+|---|---|
+| `audios` | `generate`, `list`, `listAll`, `get`, `download`, `delete` |
+| `stt` | `transcribe`, `listTranscriptions`, `listTranscriptionsAll`, `deleteTranscription` |
+| `voices` | `list`, `listAll`, `listPublic`, `listPublicAll`, `explore`, `exploreAll`, `get`, `sample`, `clone`, `update`, `updateMetadata`, `updateProviders`, `toggleFavorite`, `delete` |
+| `models` | `list`, `get`, `languages`, `liteLanguages`, `config` |
+| `providers` | `list` |
+| `countries` | `list`, `regions` |
 
-```typescript
-const updated = await vocea.voices.update("voice-uuid", "New Name");
-```
+Notas:
 
-### Update voice metadata
+- Las respuestas de Speech van en `camelCase` (`textContent`, `audioUrl`, `balanceConsumed`); el cuerpo de
+  `generate` en `snake_case` y el de `clone` mezcla ambos. Se conserva el nombre del cable tal cual.
+- `audioUrl` es la URL pública `…/audios/{id}/play.mp3` (sin credencial).
+- **Parámetros avanzados**: cada calidad admite los suyos; uno ajeno da `400 INVALID_ADVANCED_PARAMS`.
+  `standardParams`, `premiumParams` y `studioParams` los construyen validando rangos (lanzan `TypeError`).
 
-Attach country, region, and age range to a voice. This information is displayed in the public voice library.
+  | Calidad | Parámetro | Rango | Por omisión |
+  |---|---|---|---|
+  | `standard` (Inworld) | `expressiveness` | 0–100 | 50 |
+  | `premium` (Minimax) | `pitch` | −12 a 12, **entero** (semitonos) | 0 |
+  | | `volume` | 0–100 | 50 |
+  | | `emotion` | `neutral`, `happy`, `sad`, `angry`, `fearful`, `surprised`, `disgusted`, `whisper` | `neutral` |
+  | `studio` (ElevenLabs) | `stability` / `clarity` / `style` | 0–100 | 50 / 75 / 0 |
 
-```typescript
-const updated = await vocea.voices.updateMetadata("voice-uuid", {
-  countryId: "uuid-of-existing-country", // use existing country...
-  regionId: "uuid-of-existing-region",   // ...and region
-  ageRange: "adult",                     // "young" | "adult" | "senior"
+- `clone` necesita `name`, de 1 a 20 muestras (`audio_sample`; 10 s a 5 min en total) y al menos un
+  `providerIds` (ids de `speech.providers.list()`). Clonar es gratis. Una organización en prueba recibe
+  `402 TRIAL_VOICE_LIMIT_REACHED` al pasar su cupo. Con clave solo se editan o borran las voces que creó quien
+  creó la clave (si no, `403 FORBIDDEN`).
+- Generar y transcribir cobran de la billetera de la organización. `generate` tiene un límite de 20/min por IP.
+- Los argumentos inválidos (`voice_id` y `provider_voice_id` a la vez, `speed` fuera de rango…) lanzan
+  `TypeError` **sin** hacer red.
+
+## Calls (`vocea.calls`)
+
+Casi todo cuelga de un **espacio de trabajo**: el primer argumento es su `workspaceId`. Una clave entra como
+operador y la respuesta pasa por una lista blanca de campos. Los ámbitos **no se implican entre sí**: para el
+detalle completo de una llamada hacen falta `calls:read` **y** `calls:transcripts.read`.
+
+```ts
+const [ws] = await vocea.calls.workspaces.list();
+const voices = await vocea.calls.voices.list(ws.id);
+const agent = await vocea.calls.agents.create(ws.id, { name: "Ventas", voice_id: voices[0].id, max_duration_s: 120 });
+
+const decl = await vocea.calls.dataDeclaration();   // la versión vigente de la declaración de datos
+const campaign = await vocea.calls.campaigns.create(ws.id, { name: "Diciembre", agent_id: agent.id });
+await vocea.calls.orders.create(ws.id, campaign.id, {
+  orders: [{ external_id: "A-1", phone: "3001112233", variables: { nombre: "Ana" } }],
+  data_declaration: { accepted: true, version: decl.version },   // lo pasas tú, explícitamente
 });
-
-// Or create new country/region entries on the fly
-const updated2 = await vocea.voices.updateMetadata("voice-uuid", {
-  newCountryName: "Colombia",
-  newRegionName: "Bogotá",
-  ageRange: "young",
-});
+await vocea.calls.campaigns.start(ws.id, campaign.id);           // gasta saldo
 ```
 
-### Delete a voice
+| Recurso | Métodos |
+|---|---|
+| `calls` (namespace) | `dataDeclaration` |
+| `templates`, `countries` | `list` |
+| `workspaces` | `list`, `get` |
+| `agents` | `list`, `get`, `create`, `replace`, `delete` |
+| `voices` | `list` |
+| `metrics`, `callerIds`, `schedule` | `get` |
+| `calls.calls` | `list`, `listAll`, `get`, `create`, `cancel`, `getRecording` |
+| `campaigns` | `list`, `listAll`, `get`, `create`, `update`, `delete`, `start`, `pause`, `resume`, `cancel`, `progress` |
+| `orders` | `create`, `list`, `listAll`, `get` |
+| `imports` | `create`, `list`, `get` |
+| `callbacks` | `list`, `listAll`, `get`, `create`, `reschedule`, `cancel`, `pendingBySchedule` |
+| `notes` | `list`, `listAll`, `get` |
 
-```typescript
-await vocea.voices.delete("voice-uuid");
-```
+Lo que hay que saber:
 
-### Favorite / unfavorite a voice
+- **`calls.calls.create` llama a una persona de verdad y gasta saldo.** `authorized: true` es obligatorio y lo
+  pones tú: es la confirmación de que la persona autorizó la llamada; el SDK nunca la rellena. Límite: 5/min
+  por persona que creó la clave. Con `schedule: { local_date, local_time }` la llamada se agenda.
+- **Declaración de datos** (`orders.create`, `imports.create`): `data_declaration` / `dataDeclaration` es
+  obligatorio en el tipo y el SDK **no** lo rellena por ti. Si el espacio de trabajo no aceptó su
+  responsabilidad (solo el dueño, en la web) recibes `422 workspace_responsibility_required`.
+- **Cuerpos estrictos**: Calls rechaza campos desconocidos (`400 invalid_json`). El SDK no envía lo que no
+  pasas. `CallsAgentInput` no tiene `variable_settings` (una clave que lo manda recibe `403 owner_only`).
+- `agents.replace` es un `PUT`: manda el agente **completo**. `campaigns.update` es un `PATCH` parcial
+  (vacío ⇒ `422 empty_patch`).
+- `imports.create` sube un CSV (≤ 5 MiB, ≤ 50 000 filas): `{ file, mapping?, dataDeclaration }`.
+- `calls.calls.getRecording` devuelve un enlace firmado de corta vida (`{ url, expires_at }`), no el audio.
+  **Pendiente en la API:** hoy cualquier clave recibe `403 forbidden` en esa ruta (el servicio de grabaciones
+  exige el rol `owner`); se corregirá en el servidor sin cambiar el SDK.
+- Calls no expone con clave: crear o editar espacios de trabajo, gasto y topes, equipo, números propios, lista
+  de «no llamar», gestión de webhooks, exportaciones, resolver notas ni `prompt-builder`.
 
-The call toggles the current state and returns the new value.
+## Webhooks de Calls
 
-```typescript
-const result = await vocea.voices.favorite("voice-uuid");
-console.log(result.isFavorited); // true if now favorited, false if removed
-```
+Calls firma cada entrega. Los webhooks se configuran en la web; el SDK solo **verifica**, sin red y sin cliente:
 
-### Request to make a voice public
+```ts
+import express from "express";
+import { verifyWebhook, VoceaWebhookVerificationError } from "@vocea.app/sdk";
 
-Submit your voice for review. Once approved, it will appear in the public voice library and you earn balance every time another user generates audio with it.
+const app = express();
 
-```typescript
-await vocea.voices.requestPublic("voice-uuid");
-```
-
-### Get voice earnings
-
-```typescript
-const data = await vocea.voices.earnings("voice-uuid");
-
-console.log(data.balanceEarnedTotal); // e.g. 1.205
-console.log(data.timesUsed);
-
-for (const entry of data.earnings) {
-  console.log(entry.month, entry.balanceEarned); // e.g. "2024-03", 0.42
-}
-```
-
-### Stream a voice sample preview
-
-```typescript
-const response = await vocea.voices.sample("voice-uuid");
-const buffer = Buffer.from(await response.arrayBuffer());
-// pipe to an audio player, write to disk, etc.
-```
-
----
-
-## Text-to-Speech (`vocea.audios`)
-
-Generate speech from text using any active voice in your library or the public library.
-
-### Generate audio
-
-```typescript
-const audio = await vocea.audios.generate({
-  voice_id: "voice-uuid",
-  text: "Hello, this is a test of the Vocea text-to-speech API.",
-  language_code: "en",
-});
-
-console.log(audio.id);
-console.log(audio.audioUrl);        // direct URL to the generated audio file
-console.log(audio.durationSeconds);
-console.log(audio.characterCount);
-console.log(audio.emotion);
-console.log(audio.speakingRate);
-```
-
-### Generate audio with voice settings
-
-Fine-tune the delivery with optional parameters.
-
-```typescript
-const audio = await vocea.audios.generate({
-  voice_id: "voice-uuid",
-  text: "This message is delivered in a calm, slow whisper.",
-  language_code: "en",
-  voice_setting: {
-    speakingRate: 0.85,   // 0.5 = slow · 1.0 = normal · 2.0 = fast
-    temperature: 0.7,     // 0.0 = consistent · 1.0 = expressive/varied
-    emotion: "whisper",
-  },
-});
-```
-
-**Available emotions:**
-
-| Value       | Description                        |
-| ----------- | ---------------------------------- |
-| `neutral`   | Default, no added emotional tone   |
-| `happy`     | Upbeat and cheerful                |
-| `sad`       | Soft and downcast                  |
-| `angry`     | Firm and forceful                  |
-| `fearful`   | Tense and hesitant                 |
-| `surprised` | Elevated pitch, expressive         |
-| `disgusted` | Low and repulsed tone              |
-| `whisper`   | Very quiet, breathy delivery       |
-
-### List your generated audios
-
-```typescript
-const result = await vocea.audios.list({ page: 1, limit: 20 });
-
-console.log(result.total);
-
-for (const audio of result.items) {
-  console.log(audio.id, audio.textContent, audio.durationSeconds);
-}
-```
-
-### Get a single audio
-
-```typescript
-const audio = await vocea.audios.get("audio-uuid");
-console.log(audio.audioUrl);
-console.log(audio.languageCode);
-console.log(audio.createdAt);
-```
-
-### Get a public playback URL
-
-Returns a URL that does not require authentication — useful for embedding in a web player or sharing.
-
-```typescript
-const url = vocea.audios.playUrl("audio-uuid");
-// "https://vocea.app/api/v1/audios/audio-uuid/play.mp3"
-```
-
-### Download audio as a binary stream
-
-```typescript
-import { writeFileSync } from "fs";
-
-const response = await vocea.audios.download("audio-uuid");
-const buffer = Buffer.from(await response.arrayBuffer());
-writeFileSync("output.mp3", buffer);
-```
-
-### Delete an audio
-
-```typescript
-await vocea.audios.delete("audio-uuid");
-```
-
----
-
-## Speech-to-Text (`vocea.stt`)
-
-Transcribe audio files to text.
-
-### Transcribe audio
-
-```typescript
-import { readFileSync } from "fs";
-
-const result = await vocea.stt.transcribe(
-  new Blob([readFileSync("recording.mp3")], { type: "audio/mpeg" }),
-  "es-ES", // BCP-47 language code — defaults to "es-ES"
-);
-
-console.log(result.transcript);       // the transcribed text
-console.log(result.characterCount);   // number of characters in the transcript
-console.log(result.balanceConsumed);  // USD deducted from your balance
-console.log(result.durationMs);       // audio duration in milliseconds
-```
-
-### List your past transcriptions
-
-```typescript
-const result = await vocea.stt.listTranscriptions({ page: 1, limit: 10 });
-
-for (const t of result.items) {
-  console.log(t.id);
-  console.log(t.transcript);
-  console.log(t.characterCount);
-  console.log(t.durationMs);
-  console.log(t.createdAt);
-}
-```
-
-### Delete a transcription
-
-```typescript
-await vocea.stt.deleteTranscription("transcription-uuid");
-```
-
----
-
-## Balance (`vocea.balance`)
-
-Top up your USD balance and track its movements.
-
-### List available packages
-
-A package adds exactly its `priceUsd` to your balance — there is no separate
-conversion rate.
-
-```typescript
-const packages = await vocea.balance.listPackages();
-
-for (const pkg of packages) {
-  if (pkg.isActive) {
-    console.log(`${pkg.name}: adds $${pkg.priceUsd} to your balance`);
+// Necesitas el cuerpo CRUDO: express.raw, no express.json.
+app.post("/vocea", express.raw({ type: "application/json" }), (req, res) => {
+  try {
+    const event = verifyWebhook(req.body, req.headers, process.env.VOCEA_WEBHOOK_SECRET!);
+    // Deduplica por event.id y responde 2xx en menos de 10 s.
+    console.log(event.type, event.data);
+    res.sendStatus(204);
+  } catch (e) {
+    if (e instanceof VoceaWebhookVerificationError) return res.sendStatus(400);
+    throw e;
   }
-}
+});
 ```
 
-### Create a checkout session
+`verifyWebhook(payload, headers, secret, { toleranceSeconds = 300, now })` comprueba la marca
+`X-Vocea-Timestamp`, calcula `HMAC-SHA256(secreto, timestamp + "." + cuerpo)` y la compara en tiempo constante con
+cada `v1=` de `X-Vocea-Signature` (durante una rotación llegan dos). `now` son segundos Unix, para pruebas.
+Devuelve `{ id, type, created_at, workspace_id, data }`. También disponible como `vocea.webhooks.verify`.
 
-Initiates a payment flow and returns a URL to redirect the user to.
+Tipos de evento: `call.started`, `call.ended`, `call.analysis_ready`, `call.recording_ready`, `order.updated`,
+`campaign.paused`, `campaign.completed`, `data.changed`, `callback.scheduled`, `webhook.test`.
 
-```typescript
-const { checkoutUrl } = await vocea.balance.checkout(
-  "package-uuid",
-  "https://yourapp.com/balance/success", // optional redirect after payment
-);
+## Opciones por petición
 
-// Redirect the user
-window.location.href = checkoutUrl;
+Todo método de red acepta, **como último argumento**, un objeto de opciones:
+
+```ts
+await vocea.speech.audios.get(id, { timeoutMs: 5_000, signal: AbortSignal.timeout(10_000), maxRetries: 0 });
+await vocea.speech.audios.list({ page: 2, limit: 50 }, { timeoutMs: 5_000 }); // 1.º los filtros, 2.º las opciones
 ```
 
-### List transaction history
+| Opción | Efecto |
+|---|---|
+| `timeoutMs` | Plazo de esa petición. |
+| `signal` | `AbortSignal` que cancela la petición y la espera entre reintentos (lanza el `AbortError`). |
+| `maxRetries` | Reintentos de esa llamada. |
+| `idempotencyKey` | Solo en `calls.calls.create` y `calls.orders.create`. |
 
-```typescript
-// All transactions, newest first
-const all = await vocea.balance.listTransactions({ page: 1, limit: 20 });
+## Paginación
 
-// Filter by type
-const purchases    = await vocea.balance.listTransactions({ type: "purchase" });
-const consumption  = await vocea.balance.listTransactions({ type: "consumption" });
-const adjustments  = await vocea.balance.listTransactions({ type: "adjustment" });
-const earned       = await vocea.balance.listTransactions({ type: "earned_public_voice" });
-const welcome      = await vocea.balance.listTransactions({ type: "welcome_bonus" });
+Cada API pagina a su manera y el SDK **no lo disfraza**: `list*` devuelve la página tal como llega. Además,
+cada lista paginada tiene un iterador asíncrono (`listAll`, `listPublicAll`, `exploreAll`,
+`listTranscriptionsAll`, `listTransactionsAll`) que recorre todas las páginas con el límite máximo de la ruta y
+respeta los demás filtros:
 
-for (const tx of all.items) {
-  console.log(`[${tx.type}] ${tx.amount > 0 ? "+" : ""}${tx.amount} USD — ${tx.description}`);
-}
+```ts
+for await (const audio of vocea.speech.audios.listAll()) { /* … */ }
+for await (const call of vocea.calls.calls.listAll(workspaceId)) { /* … */ }
 ```
 
-**Transaction types:**
+| Dónde | Modelo |
+|---|---|
+| Speech | `page` + `limit` → `{ items, total, page, limit }` |
+| Cuenta (movimientos) | `page` + `page_size` → `{ items, page, page_size, total }` |
+| Calls `calls.list` | `limit` + `offset` → `{ calls, total, limit, offset }` |
+| Calls campañas, pedidos, rellamadas, notas | `cursor` + `limit` → `{ <lista>, next_cursor }` |
 
-All five values are exported as the `TransactionType` union, so a `switch` over
-`tx.type` is exhaustive.
+## Subidas y descargas
 
-| Type                  | Description                                             |
-| --------------------- | ------------------------------------------------------- |
-| `purchase`            | Balance added via a successful payment                  |
-| `consumption`         | Balance deducted by TTS or STT API usage                |
-| `adjustment`          | Manual adjustment by the Vocea team                     |
-| `earned_public_voice` | Balance earned when someone else uses your public voice |
-| `welcome_bonus`       | Balance granted on sign-up                              |
+**Subida** (`stt.transcribe`, `voices.clone`, `imports.create`): un `Upload` es un `Blob`/`File`, un `Buffer`,
+un `Uint8Array`, o `{ data, filename?, contentType? }`. Sin nombre se usa `"audio"`. El SDK guarda el cuerpo en
+memoria antes de enviarlo para poder repetir el envío cuando es seguro.
 
----
+**Descarga** (`audios.download`, `voices.sample`): devuelve la `Response` ya comprobada (`ok`); usa `.body`,
+`.arrayBuffer()` o `.headers.get("content-type")`. El plazo cubre solo hasta las cabeceras. Si falla, el error
+llega como cualquier otro.
 
-## Error Handling
+## Reintentos e idempotencia
 
-All failed API requests throw a `VoceaError` instance. It exposes the HTTP status code and the full error body returned by the server.
+Intentos = `1 + maxRetries`. Espera: el `Retry-After` de la respuesta si lo hay; si no,
+`min(8 s, 0,5 s × 2ⁿ) × aleatorio[0,5, 1,0)`. Un `Retry-After` mayor de **60 s** no se espera: se lanza el
+error con `retryAfter`.
 
-```typescript
-import { VoceaClient, VoceaError } from "@vocea.app/sdk";
+| Caso | ¿Reintenta? |
+|---|---|
+| Fallo **antes de enviar** (DNS, conexión rechazada) | Sí, cualquier método (y refresca el descubrimiento) |
+| Timeout o corte **después de enviar** | Solo `GET`, `HEAD`, `PUT` y `POST` con `Idempotency-Key` |
+| `429` con `Retry-After` | Sí, cualquier método |
+| `429` sin `Retry-After` | No |
+| `502`, `503`, `504` | Solo los métodos seguros. **Nunca** `503 SETTLEMENT_PENDING` de Speech |
+| `409 idempotency_in_progress` | Sí |
+| `500` y el resto de `4xx` | No |
+| `DELETE` y `PATCH` tras enviar | No |
 
-const vocea = new VoceaClient({ apiKey: "vca_..." });
+**Idempotencia.** Solo Calls acepta `Idempotency-Key` desde fuera con una clave (recordada 24 h):
+`calls.calls.create` y `calls.orders.create`. El SDK genera un UUID v4 si no das una, lo mantiene **igual en
+todos los reintentos** y lo devuelve junto a `replayed` (`true` si la respuesta es la repetición de una llamada
+anterior). Speech (`generate`, `transcribe`, `clone`) no admite `Idempotency-Key`, por eso **no se reintenta
+tras enviarse**: un timeout en `generate` te llega como `VoceaTimeoutError` y comprobar `audios.list()` antes de
+repetir evita cobrar dos veces.
 
+## Errores
+
+```
+VoceaError
+├── VoceaConfigError                (opciones inválidas; sin red)
+├── VoceaDiscoveryError             (documento ilegible, versión no soportada, cuenta inalcanzable sin copia)
+├── VoceaProductUnavailableError    (product: el code no está en el descubrimiento)
+├── VoceaConnectionError            (red; cause encadenada)
+│   └── VoceaTimeoutError
+├── VoceaWebhookVerificationError
+└── VoceaAPIError                   (respuesta HTTP no 2xx)
+    ├── BadRequestError             400, 422 y demás validaciones
+    ├── AuthenticationError         401
+    ├── PaymentRequiredError        402
+    ├── PermissionDeniedError       403
+    │   ├── InsufficientScopeError  code = insufficient_scope; requiredScope
+    │   ├── ApiKeyNotAllowedError
+    │   └── ProductNotEntitledError
+    ├── NotFoundError               404
+    ├── ConflictError               409
+    ├── RateLimitError              429; retryAfter
+    └── ServerError                 5xx
+        └── ServiceUnavailableError 503
+```
+
+Los argumentos inválidos detectados sin red lanzan `TypeError`, no `VoceaError`. Una cancelación con
+`signal` lanza el `AbortError` de la señal.
+
+```ts
 try {
-  await vocea.audios.generate({
-    voice_id: "voice-uuid",
-    text: "Hello!",
-    language_code: "en",
-  });
-} catch (err) {
-  if (err instanceof VoceaError) {
-    console.error(`HTTP ${err.statusCode}`);
-    console.error(err.message);  // human-readable summary
-    console.error(err.body);     // full response body { statusCode, message, error? }
-
-    switch (err.statusCode) {
-      case 401:
-        // Invalid or missing API key
-        break;
-      case 402:
-        // Insufficient balance — prompt the user to top up
-        break;
-      case 404:
-        // Resource not found (voice, audio, etc.)
-        break;
-      case 422:
-        // Voice is still being processed (status: "pending")
-        break;
-    }
-  }
+  await vocea.speech.audios.generate({ … });
+} catch (e) {
+  if (e instanceof InsufficientScopeError) console.error(`a la clave le falta ${e.requiredScope}`);
+  else if (e instanceof PaymentRequiredError) console.error(e.code);            // insufficient_balance…
+  else if (e instanceof RateLimitError) console.error(`reintenta en ${e.retryAfter} s`);
+  else if (e instanceof VoceaAPIError) console.error(e.toString());              // vocea: speech 404 audio_not_found: … [request_id=…]
+  else throw e;
 }
 ```
 
----
+`VoceaAPIError` trae `status`, `code` (normalizado, en minúsculas), `rawCode` (tal como llegó:
+`INSUFFICIENT_BALANCE`), `message`, `field`, `details` (`{}` si no vino), `product`, `requestId`
+(`X-Request-Id`), `retryAfter` (segundos o `null`) y `body`. `toString()` da
+`vocea: <producto> <estado> <código>: <mensaje> [(scope: …)] [request_id=…]`.
 
-## TypeScript Types
+Las tres APIs hablan distinto y el SDK lo unifica. Casos que conviene distinguir:
 
-All types are exported from the package root.
+| Caso | Cuenta | Speech | Calls |
+|---|---|---|---|
+| Clave inválida, revocada, caducada, o su creador dejó de ser owner/admin | `401 unauthenticated` | `401` (sin código) | `401 unauthenticated` |
+| Muchas claves inválidas desde la misma IP | `429 rate_limited` en vez de 401 | — | — |
+| La ruta no admite clave | `403 api_key_not_allowed` | `403 API_KEY_NOT_ALLOWED` | `403 api_key_not_allowed` |
+| Falta el ámbito | `403 insufficient_scope` + `details.scope` | `403 INSUFFICIENT_SCOPE` | `403 insufficient_scope` |
+| Organización sin el producto | (sus ámbitos dejan de valer) | `403 PRODUCT_NOT_ENTITLED` | `403 product_not_entitled` |
+| Sin saldo / límite del producto / tope del espacio | — | `402 INSUFFICIENT_BALANCE` / `SPEND_LIMIT_REACHED` | `402 insufficient_balance` / `spend_limit_reached` / `workspace_limit_reached` |
+| Límite de peticiones | `429` + `Retry-After` | `429` | `429` + `Retry-After` |
+| La cuenta no responde al producto | — | `503 AUTH_UNAVAILABLE`, `WALLET_UNAVAILABLE` | `503 platform_unavailable` |
+| Cobro sin confirmar | — | `503 SETTLEMENT_PENDING` (no repetir; se resuelve solo) | — |
 
-> **Breaking in 0.4.0:** `voices.clone()` now requires `providerIds`, with at
-> least one provider. Omitting it used to make the API clone into *every*
-> active provider, taking pool slots nobody asked for; it now returns
-> `400 PROVIDERS_REQUIRED`, and an unknown or inactive id returns
-> `400 PROVIDER_NOT_AVAILABLE`.
->
-> `advanced_params` is validated too. Unknown keys and out-of-range values used
-> to be dropped in silence — the audio came back with default settings while
-> you were billed for it — and now return `400 INVALID_ADVANCED_PARAMS`. If you
-> were sending a key that never did anything, this is where you find out.
->
-> The documented range for `pitch` was wrong: it is −12 to 12 **integer**
-> semitones, not −100 to 100. That value reaches the provider unscaled, so
-> anything outside that range was already being rejected upstream.
+Speech responde `ORGANIZATION_NOT_FOUND` con **403** (`PermissionDeniedError`); la cuenta, con 404. Los `400` de
+validación de Speech no dicen qué campo falla.
 
-> **Breaking in 0.3.0:** the "credits" concept is gone — the platform only
-> tracks a USD balance. `vocea.credits` is now `vocea.balance`, routes moved
-> from `/credits/*` to `/balance/*`, and the fields `creditsBalance`,
-> `creditsEarned`, `creditsEarnedTotal` and `creditsConsumed` are now
-> `balance`, `balanceEarned`, `balanceEarnedTotal` and `balanceConsumed`.
-> All decimal fields are returned as numbers.
->
-> The deprecated `vocea.users.credits()` alias and the `CreditsBalance` type
-> alias were removed; use `vocea.users.balance()` and `UsdBalance`.
-> The API's stable error code `INSUFFICIENT_CREDITS` is now
-> `INSUFFICIENT_BALANCE`, with no alias: any code comparing
-> `err.errorCode` against the old string stops matching.
-> `Voice.langSet` stays deprecated: the API no longer sends it.
->
-> Two long-standing type mismatches are also fixed in 0.3.0, and both are
-> breaking for code that relied on the old (wrong) declarations:
->
-> - `User` now describes what `/users/me` really returns: `fullName` and
->   `preferredLanguage` in camelCase, not `full_name` / `preferred_language`.
->   It also gained `role`, `isVerified`, `balance`, `createdAt` and
->   `updatedAt`, which the endpoint has always sent. The **request** body of
->   `users.update()` keeps its snake_case keys — it is a different shape, typed
->   as `UpdateUserRequest`. `LoginResponse.user` is now a full `User`, since
->   login returns the same sanitized profile.
-> - `TtsModel` no longer promises `providerId` and `maxCharacters`: only
->   `GET /tts-models` sends them, `GET /tts-models/:id` does not. The listing
->   type is `TtsModelListItem`, returned by `models.list()`; `models.get()`
->   returns the narrower `TtsModel`.
+## Puerta genérica (`vocea.request`)
 
-```typescript
-import type {
-  // Client
-  VoceaClientOptions,
+Llega a **cualquier** producto que publique el descubrimiento, sin esperar a una versión nueva del SDK, con la
+misma autenticación, reintentos y errores. Todos los métodos de `account`, `speech` y `calls` se implementan
+sobre esta misma función.
 
-  // Auth
-  LoginRequest,
-  LoginResponse,
-  RegisterRequest,
-
-  // Users
-  User,
-  UpdateUserRequest,
-  UsdBalance,
-  ApiKeyStatus,
-  ApiKeyCreated,
-
-  // TTS models
-  TtsModel,                 // GET /tts-models/:id
-  TtsModelListItem,         // GET /tts-models — adds providerId + maxCharacters
-  TtsLanguage,
-  TtsConfig,
-
-  // Voices
-  Voice,
-  VoiceStatus,              // "pending" | "active" | "failed"
-  VoiceAgeRange,            // "young" | "adult" | "senior"
-  CloneVoiceRequest,
-  UpdateVoiceMetadataRequest,
-  ListPublicVoicesParams,
-
-  // Audios
-  Audio,
-  GenerateAudioRequest,
-  VoiceSettings,
-  Emotion,
-
-  // STT
-  TranscribeResponse,
-  Transcription,
-
-  // Balance
-  BalancePackage,
-  CheckoutResponse,
-  Transaction,
-
-  // Shared
-  PaginatedResponse,
-  PaginationParams,
-  VoceaErrorBody,
-} from "@vocea.app/sdk";
+```ts
+const creatives = await vocea.request<{ items: unknown[] }>("speech", "GET", "/creatives", { query: { limit: 10 } });
+await vocea.request("calls", "POST", "/workspaces/…/agents", { json: { name: "x", voice_id: "…" } });
 ```
 
----
+`product` es el `code` del descubrimiento (`"account"` apunta a la base de la cuenta); `path` es relativo a la
+base y empieza por `/`. Opciones: `query`, `json`, `form` (un `FormData`), `headers`, `idempotencyKey`,
+`timeoutMs`, `signal`, `maxRetries`. Devuelve el JSON decodificado (`undefined` en `204`).
 
-## Publishing (maintainers)
+## Ámbitos de la clave
 
-The npm token lives in `.env` (git-ignored), not in the repo's `.npmrc`:
-pnpm deliberately ignores registry credentials that expand environment
-variables from a project `.npmrc`, because that file is committed.
-`scripts/publish.sh` injects it into a temporary `.npmrc` outside the repo.
+`Scopes` trae las constantes (`Scopes.SpeechRead`…); las claves se crean en la web.
 
-```bash
-cp .env.example .env   # then fill in NPM_AUTH_TOKEN
-pnpm run release:dry   # packs without publishing
-pnpm run release       # publishes
+| Ámbito | Para qué |
+|---|---|
+| `account:wallet.read` | `account.wallet.*` |
+| `account:billing.write` | `account.billing.createCheckout` (y que el creador sea `owner`) |
+| `speech:read` | listas y lecturas de Speech, `audios.download`, `voices.sample`, `models.list`, `providers`, `countries` |
+| `speech:generate` | `audios.generate`, `audios.delete` |
+| `speech:transcribe` | `stt.transcribe`, `stt.deleteTranscription` |
+| `speech:voices.write` | `voices.clone`, `update*`, `toggleFavorite`, `voices.delete` |
+| `calls:read` | lecturas de Calls (espacios, agentes, llamadas, campañas, pedidos, rellamadas…) |
+| `calls:write` | crear, editar, borrar, iniciar o cancelar en Calls |
+| `calls:transcripts.read` | contenido de las llamadas, variables y notas de pedidos, `notes.*`, `note` de las rellamadas |
+| `calls:recordings.read` | `calls.calls.getRecording` |
+
+`account.me`, `calls.dataDeclaration`, `speech.models.get/languages/liteLanguages/config` y
+`account.billing.listPackages` no exigen un ámbito concreto.
+
+## Desarrollo y pruebas
+
+```sh
+pnpm install
+pnpm run typecheck && pnpm run lint
+pnpm test                # vitest, sin red (necesita Node 22.12+)
+pnpm run test:coverage   # umbral del 95 %
+pnpm run verify:dist     # construye y prueba el paquete: CJS, ESM, tipos, sin dependencias
+pnpm run build           # tsup → dist/ (CJS + ESM + .d.ts)
 ```
 
----
+La CI corre todo en Node 22 y ejecuta además el `dist` construido (`scripts/verify-dist.sh --no-build`) en Node
+18, 20 y 22.
 
-## License
+**e2e contra QA** (solo a demanda, nunca en CI; sin `VOCEA_API_KEY` se salta entera): copia `.env.example` a
+`.env`, rellena las claves de **QA** y ejecuta `pnpm test:e2e`. Lo que gasta saldo (`VOCEA_E2E_SPEND=1`), la
+llamada real (`VOCEA_E2E_CALL_TO`) y el checkout (`VOCEA_E2E_CHECKOUT=1`) son opcionales y explícitos.
 
-MIT — [vocea.app](https://vocea.app)
+## Migración de 0.x a 1.0
+
+**Qué cambia y por qué.** Desde la cuenta global de Vocea, la identidad, el saldo y los pagos son de la
+**organización**, y las claves son **de organización con ámbitos**. Las claves personales de 0.x **ya no
+funcionan**. Crea una clave nueva en la web de la cuenta (Organización → Claves de API) con los ámbitos que
+necesites.
+
+| 0.x | 1.0 |
+|---|---|
+| `new VoceaClient({ apiKey, baseUrl })` | `new VoceaClient({ apiKey, accountUrl })`. `baseUrl` desaparece: los hosts salen del [descubrimiento](#cómo-encuentra-los-servidores-descubrimiento). |
+| `auth.*` (register, login, verify, forgot, reset, logout) | No existe: se hace en la web de la cuenta. |
+| `users.me()` | `account.me()` |
+| `users.update`, `users.deleteAccount`, `users.apiKeyStatus/createApiKey/deleteApiKey` | No existen con clave (web de la cuenta). |
+| `users.balance()` | `account.wallet.get()` (`available_usd`, cadena) |
+| `balance.listPackages()` | `account.billing.listPackages()` |
+| `balance.checkout(package_id, success_url)` | `account.billing.createCheckout({ packageId, successUrl })` (necesita `account:billing.write` y que quien creó la clave sea owner) |
+| `balance.listTransactions(...)` | `account.wallet.listTransactions(...)` (`pageSize`, tipos nuevos, importes en cadena) |
+| `balance.referrals*` | No existe con clave (panel de afiliado en la web). |
+| `audios.*`, `stt.*`, `voices.*`, `models.*` | `speech.audios.*`, `speech.stt.*`, `speech.voices.*`, `speech.models.*` |
+| `audios.playUrl(id)` | `audio.audioUrl` de la respuesta |
+| `voices.favorite(id)` | `speech.voices.toggleFavorite(id)` |
+| `voices.update(id, name)` | `speech.voices.update(id, { name })` |
+| `stt.transcribe(audio, language)` | `speech.stt.transcribe(audio, { language })` |
+| `voices.earnings(id)`, `voices.requestPublic(id)` | Ya no existen en la API. |
+| — | `speech.providers.list()`, `speech.countries.*`, `speech.voices.explore()`, `speech.voices.updateProviders()` (nuevos) |
+| — | `calls.*` (nuevo) y `verifyWebhook` |
+| `VoceaError` con `statusCode`/`errorCode` | `VoceaAPIError` y subclases con `status`, `code` (minúsculas, normalizado), `rawCode`, `details`, `requestId` |
+| Un solo tipo de error para todo | Jerarquía: [`InsufficientScopeError`, `PaymentRequiredError`, `RateLimitError`…](#errores) |
+| Tipos `Voice`, `Audio`, `User`… | Con prefijo de producto: `SpeechVoice`, `SpeechAudio`, `AccountMe`, `CallsAgent`… |
+
+Ejemplo de 1.0:
+
+```ts
+import { VoceaClient } from "@vocea.app/sdk";
+const vocea = new VoceaClient();                       // lee VOCEA_API_KEY
+const { available_usd } = await vocea.account.wallet.get();
+const audio = await vocea.speech.audios.generate({ text: "Hola", language_code: "es-ES", voice_id });
+```
+
+## Licencia
+
+MIT

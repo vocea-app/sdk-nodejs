@@ -8,7 +8,7 @@ on:
 
 jobs:
   verify:
-    name: Typecheck, lint, tests y build
+    name: Typecheck, lint, tests y build (Node 22)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,9 +31,41 @@ jobs:
       - name: Lint
         run: pnpm run lint
 
-      # VOCEA_API_KEY no se define aquí: los e2e se saltan solos.
+      # VOCEA_API_KEY no se define aquí: la suite e2e (contra QA, solo a demanda) no corre en CI.
       - name: Tests con cobertura
         run: pnpm run test:coverage
 
       - name: Verificar el paquete construido
         run: pnpm run verify:dist
+
+      - name: Guardar dist para las pruebas de compatibilidad
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: |
+            dist
+            package.json
+            scripts/smoke-dist.cjs
+            scripts/verify-dist.sh
+          retention-days: 1
+
+  # vitest exige Node 22.12+: en Node 18 y 20 se ejecuta el dist ya construido contra la prueba de humo.
+  compat:
+    name: Paquete construido en Node ${{ matrix.node }}
+    needs: verify
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [18, 20, 22]
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+
+      - name: Prueba de humo del dist (CJS, ESM, tipos, sin dependencias)
+        run: sh scripts/verify-dist.sh --no-build
