@@ -320,7 +320,8 @@ export interface CallsCampaign {
   name: string;
   status: CallsCampaignStatus | (string & {});
   window_tz: string;
-  window_days: string[];
+  /** Días de la semana en que se llama, números 0–6 (0 = domingo; Calls rechaza el domingo). */
+  window_days: number[];
   window_start: string;
   window_end: string;
   max_concurrency: number;
@@ -356,8 +357,8 @@ export interface CallsCampaignInput {
   name?: string;
   agent_id?: string;
   window_tz?: string;
-  /** 1–6 días, sin domingo. */
-  window_days?: string[];
+  /** 1–6 días de la semana, números 0–6 con 0 = domingo. Calls rechaza el domingo (`sunday_not_allowed`). */
+  window_days?: number[];
   /** `HH:MM` (09:00). */
   window_start?: string;
   /** `HH:MM` (20:00). */
