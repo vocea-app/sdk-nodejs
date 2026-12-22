@@ -8,7 +8,7 @@ con el mismo cliente, los mismos errores y los mismos reintentos.
 import { VoceaClient } from "@vocea.app/sdk";
 
 const vocea = new VoceaClient({ apiKey: process.env.VOCEA_API_KEY });
-const audio = await vocea.speech.audios.generate({ text: "Hola.", language_code: "es-ES", provider_voice_id: "…" });
+const audio = await vocea.speech.audios.generate({ text: "Hola.", language_code: "es", provider_voice_id: "…" });
 console.log(audio.audioUrl, audio.balanceConsumed);
 ```
 
@@ -135,7 +135,7 @@ const voice = items.find((v) => v.source === "provider");
 // 2. Generar y descargar el audio
 const audio = await vocea.speech.audios.generate({
   text: "Hola, ¿cómo estás?",
-  language_code: "es-ES",
+  language_code: "es",
   provider_voice_id: voice.id,             // o voice_id (una voz tuya): exactamente uno
   speed: 1.0,                               // 0,5–1,5
   advanced_params: standardParams({ expressiveness: 70 }),
@@ -486,7 +486,7 @@ Ejemplo de 1.0:
 import { VoceaClient } from "@vocea.app/sdk";
 const vocea = new VoceaClient();                       // lee VOCEA_API_KEY
 const { available_usd } = await vocea.account.wallet.get();
-const audio = await vocea.speech.audios.generate({ text: "Hola", language_code: "es-ES", voice_id });
+const audio = await vocea.speech.audios.generate({ text: "Hola", language_code: "es", voice_id });
 ```
 
 ## Licencia

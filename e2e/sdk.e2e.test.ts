@@ -141,7 +141,7 @@ describe.skipIf(!apiKey)("e2e contra QA", () => {
     it.skipIf(!limitedKey)("una clave solo con speech:read da InsufficientScopeError", async () => {
       const limited = new VoceaClient({ apiKey: limitedKey as string, accountUrl });
       const gen = await limited.speech.audios
-        .generate({ text: "Hola.", language_code: "es-ES", voice_id: randomUUID() })
+        .generate({ text: "Hola.", language_code: "es", voice_id: randomUUID() })
         .catch((e: unknown) => e);
       expect(gen).toBeInstanceOf(InsufficientScopeError);
       expect((gen as InsufficientScopeError).requiredScope).toBe("speech:generate");
@@ -178,7 +178,7 @@ describe.skipIf(!apiKey)("e2e contra QA", () => {
 
       const audio = await vocea.speech.audios.generate({
         text: "Hola.",
-        language_code: "es-ES",
+        language_code: "es",
         provider_voice_id: voice!.id,
       });
       let transcriptionId: string | undefined;
