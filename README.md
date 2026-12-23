@@ -208,7 +208,7 @@ await vocea.calls.campaigns.start(ws.id, campaign.id);           // gasta saldo
 | `agents` | `list`, `get`, `create`, `replace`, `delete` |
 | `voices` | `list` |
 | `metrics`, `callerIds`, `schedule` | `get` |
-| `calls.calls` | `list`, `listAll`, `get`, `create`, `cancel`, `getRecording` |
+| `calls.calls` | `list`, `listAll`, `get`, `create`, `cancel` |
 | `campaigns` | `list`, `listAll`, `get`, `create`, `update`, `delete`, `start`, `pause`, `resume`, `cancel`, `progress` |
 | `orders` | `create`, `list`, `listAll`, `get` |
 | `imports` | `create`, `list`, `get` |
@@ -228,8 +228,7 @@ Lo que hay que saber:
 - `agents.replace` es un `PUT`: manda el agente **completo**. `campaigns.update` es un `PATCH` parcial
   (vacío ⇒ `422 empty_patch`).
 - `imports.create` sube un CSV (≤ 5 MiB, ≤ 50 000 filas): `{ file, mapping?, dataDeclaration }`.
-- `calls.calls.getRecording` devuelve un enlace firmado de corta vida (`{ url, expires_at }`), no el audio.
-  Pide el ámbito `calls:recordings.read`.
+- Las grabaciones solo se escuchan desde la web: una clave de API no da acceso a ellas.
 - Calls no expone con clave: crear o editar espacios de trabajo, gasto y topes, equipo, números propios, lista
   de «no llamar», gestión de webhooks, exportaciones, resolver notas ni `prompt-builder`.
 
@@ -426,7 +425,6 @@ base y empieza por `/`. Opciones: `query`, `json`, `form` (un `FormData`), `head
 | `calls:read` | lecturas de Calls (espacios, agentes, llamadas, campañas, pedidos, rellamadas…) |
 | `calls:write` | crear, editar, borrar, iniciar o cancelar en Calls |
 | `calls:transcripts.read` | contenido de las llamadas, variables y notas de pedidos, `notes.*`, `note` de las rellamadas |
-| `calls:recordings.read` | `calls.calls.getRecording` |
 
 `account.me`, `calls.dataDeclaration`, `speech.models.get/languages/liteLanguages/config` y
 `account.billing.listPackages` no exigen un ámbito concreto.
@@ -448,6 +446,17 @@ La CI corre todo en Node 22 y ejecuta además el `dist` construido (`scripts/ver
 **e2e contra la API real** (solo a demanda, nunca en CI; sin `VOCEA_API_KEY` se salta entera): copia `.env.example` a
 `.env`, rellena las claves de una **organización de prueba** y ejecuta `pnpm test:e2e`. Lo que gasta saldo (`VOCEA_E2E_SPEND=1`), la
 llamada real (`VOCEA_E2E_CALL_TO`) y el checkout (`VOCEA_E2E_CHECKOUT=1`) son opcionales y explícitos.
+
+## Cambios
+
+### 1.1.0
+
+- **Se retira `calls.calls.getRecording`**, con su tipo de respuesta y la constante de ámbito `Scopes.CallsRecordingsRead`. Las grabaciones de llamadas
+  solo se escuchan desde la web: las claves de API ya no dan acceso a ellas.
+- Con una versión 1.0.0, esa llamada responde ahora `403` (`api_key_not_allowed`).
+- Las claves que tenían ese permiso siguen funcionando con los demás.
+- Los datos sobre la grabación que devuelven las llamadas y los espacios de trabajo, y el aviso
+  `call.recording_ready`, no cambian.
 
 ## Migración de 0.x a 1.0
 

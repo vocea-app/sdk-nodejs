@@ -1,6 +1,6 @@
 {
   "name": "@vocea.app/sdk",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Official Vocea SDK for Node.js/TypeScript: account, Speech and Calls behind one organization API key",
   "author": "vocea.app",
   "repository": {

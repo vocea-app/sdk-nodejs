@@ -8,7 +8,6 @@ export const Scopes = {
   SpeechVoicesWrite: "speech:voices.write",
   CallsRead: "calls:read",
   CallsWrite: "calls:write",
-  CallsRecordingsRead: "calls:recordings.read",
   CallsTranscriptsRead: "calls:transcripts.read",
 } as const;
 

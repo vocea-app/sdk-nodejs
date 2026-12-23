@@ -89,7 +89,7 @@ describe("con un servidor HTTP real", () => {
     const req = seen.at(-1)!;
     expect(req.url).toBe("/speech/v1/tts-models");
     expect(req.headers.authorization).toBe(`Bearer ${KEY}`);
-    expect(req.headers["user-agent"]).toMatch(/^vocea-sdk-node\/1\.0\.0 node\/\d+\.\d+\.\d+ t\/1$/);
+    expect(req.headers["user-agent"]).toMatch(/^vocea-sdk-node\/1\.1\.0 node\/\d+\.\d+\.\d+ t\/1$/);
   });
 
   it("transcribe: multipart real con la parte audio y language en la query", async () => {

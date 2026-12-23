@@ -134,15 +134,6 @@ describe("calls.calls", () => {
     expect(r).toMatchObject({ idempotencyKey: "k-1", replayed: true });
   });
 
-  it("getRecording: ?download=1 solo si se pide", async () => {
-    const { c, last } = one(200, { url: "https://r2/x", expires_at: "2026-12-21T00:00:00Z" });
-    await c.calls.calls.getRecording(W, "c1");
-    expect(last().url.search).toBe("");
-    const r = await c.calls.calls.getRecording(W, "c1", { download: true });
-    expect(last().url.pathname).toBe(`/api/v1/workspaces/${W}/calls/c1/recording`);
-    expect(last().url.search).toBe("?download=1");
-    expect(r.url).toBe("https://r2/x");
-  });
 });
 
 describe("calls.campaigns", () => {

@@ -5,8 +5,8 @@ import { VERSION } from "../src/index.js";
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as Record<string, unknown>;
 
 describe("paquete", () => {
-  it("la versión del código es la de package.json (1.0.0)", () => {
-    expect(pkg.version).toBe("1.0.0");
+  it("la versión del código es la de package.json (1.1.0)", () => {
+    expect(pkg.version).toBe("1.1.0");
     expect(VERSION).toBe(pkg.version);
   });
 

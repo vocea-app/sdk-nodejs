@@ -1,6 +1,6 @@
 // Suite e2e contra la API real, con una organización de prueba. Solo a demanda (`pnpm test:e2e`), NUNCA en CI: sin VOCEA_API_KEY se salta entera.
 //
-//   VOCEA_API_KEY=vca_…                  clave con los 10 ámbitos, creada por un owner
+//   VOCEA_API_KEY=vca_…                  clave con los 9 ámbitos, creada por un owner
 //   VOCEA_ACCOUNT_URL=…                  opcional: por omisión, https://account.vocea.app
 //   VOCEA_E2E_LIMITED_KEY=vca_…          opcional: clave solo con speech:read
 //   VOCEA_E2E_WORKSPACE_ID=…             opcional: espacio de trabajo de Calls de esa organización
@@ -295,21 +295,6 @@ describe.skipIf(!apiKey)("e2e contra la API real", () => {
       const [pkg] = await vocea.account.billing.listPackages();
       const r = await vocea.account.billing.createCheckout({ packageId: pkg!.id });
       expect(r.checkout_url).toMatch(/^https:\/\//);
-    });
-  });
-
-  describe.skipIf(!workspaceId)("C. grabación", () => {
-    it("getRecording: {url, expires_at}", async (ctx) => {
-      const ws = workspaceId as string;
-      const page = await vocea.calls.calls.list(ws, { limit: 100 });
-      const withRecording = page.calls.find((c) => c.has_recording);
-      if (!withRecording) {
-        ctx.skip("ninguna llamada reciente tiene grabación");
-        return;
-      }
-      const res = await vocea.calls.calls.getRecording(ws, withRecording.id);
-      expect(res.url).toMatch(/^https:\/\//);
-      expect(res.expires_at).toBeTruthy();
     });
   });
 });

@@ -8,7 +8,6 @@ import type {
   CallsCallPage,
   CallsCreateCallRequest,
   CallsListCallsParams,
-  CallsRecordingLink,
 } from "./types.js";
 import { enc, idempotencyKeyFor, wasReplayed, ws } from "./util.js";
 
@@ -72,21 +71,6 @@ export class CallsCallsResource {
   cancel(workspaceId: string, id: string, opts?: RequestOptions): Promise<CallsCallCreated> {
     return this.#http.json("calls", "POST", `${ws(workspaceId)}/calls/${enc(id)}/cancel`, {
       ...opts,
-    });
-  }
-
-  /**
-   * Enlace firmado a la grabación (`calls:recordings.read`), no el audio. No se guarda.
-   */
-  getRecording(
-    workspaceId: string,
-    id: string,
-    params: { download?: boolean } = {},
-    opts?: RequestOptions,
-  ): Promise<CallsRecordingLink> {
-    return this.#http.json("calls", "GET", `${ws(workspaceId)}/calls/${enc(id)}/recording`, {
-      ...opts,
-      query: { download: params.download ? "1" : undefined },
     });
   }
 }

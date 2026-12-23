@@ -301,11 +301,6 @@ export interface CallsCallCreatedResult extends CallsCallCreated {
   replayed: boolean;
 }
 
-export interface CallsRecordingLink {
-  url: string;
-  expires_at: string;
-}
-
 export type CallsCampaignStatus =
   | "draft"
   | "scheduled"
