@@ -59,7 +59,7 @@ El SDK envía siempre `Authorization: Bearer <clave>`. La clave nunca aparece en
 ```ts
 const vocea = new VoceaClient({
   apiKey: process.env.VOCEA_API_KEY,          // opcional si existe VOCEA_API_KEY
-  accountUrl: "https://qa-account.vocea.app", // opcional; por omisión VOCEA_ACCOUNT_URL o https://account.vocea.app
+  accountUrl: "https://account.vocea.app", // opcional; por omisión VOCEA_ACCOUNT_URL o este mismo
   timeoutMs: 120_000,                          // por petición, de extremo a extremo (120 s por omisión)
   maxRetries: 2,                               // reintentos (0 los desactiva)
   appInfo: "mi-app/1.2.3",                     // se añade al User-Agent
@@ -229,8 +229,7 @@ Lo que hay que saber:
   (vacío ⇒ `422 empty_patch`).
 - `imports.create` sube un CSV (≤ 5 MiB, ≤ 50 000 filas): `{ file, mapping?, dataDeclaration }`.
 - `calls.calls.getRecording` devuelve un enlace firmado de corta vida (`{ url, expires_at }`), no el audio.
-  **Pendiente en la API:** hoy cualquier clave recibe `403 forbidden` en esa ruta (el servicio de grabaciones
-  exige el rol `owner`); se corregirá en el servidor sin cambiar el SDK.
+  Pide el ámbito `calls:recordings.read`.
 - Calls no expone con clave: crear o editar espacios de trabajo, gasto y topes, equipo, números propios, lista
   de «no llamar», gestión de webhooks, exportaciones, resolver notas ni `prompt-builder`.
 
@@ -446,8 +445,8 @@ pnpm run build           # tsup → dist/ (CJS + ESM + .d.ts)
 La CI corre todo en Node 22 y ejecuta además el `dist` construido (`scripts/verify-dist.sh --no-build`) en Node
 18, 20 y 22.
 
-**e2e contra QA** (solo a demanda, nunca en CI; sin `VOCEA_API_KEY` se salta entera): copia `.env.example` a
-`.env`, rellena las claves de **QA** y ejecuta `pnpm test:e2e`. Lo que gasta saldo (`VOCEA_E2E_SPEND=1`), la
+**e2e contra la API real** (solo a demanda, nunca en CI; sin `VOCEA_API_KEY` se salta entera): copia `.env.example` a
+`.env`, rellena las claves de una **organización de prueba** y ejecuta `pnpm test:e2e`. Lo que gasta saldo (`VOCEA_E2E_SPEND=1`), la
 llamada real (`VOCEA_E2E_CALL_TO`) y el checkout (`VOCEA_E2E_CHECKOUT=1`) son opcionales y explícitos.
 
 ## Migración de 0.x a 1.0

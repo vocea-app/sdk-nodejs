@@ -77,7 +77,6 @@ export class CallsCallsResource {
 
   /**
    * Enlace firmado a la grabación (`calls:recordings.read`), no el audio. No se guarda.
-   * Pendiente en la API: hoy una clave recibe `403 forbidden` (la ruta exige el rol `owner`).
    */
   getRecording(
     workspaceId: string,
