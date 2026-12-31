@@ -21,6 +21,9 @@ export type SpeechEmotion =
  * | standard (Inworld)  | `expressiveness`                  |
  * | premium (Minimax)   | `pitch`, `volume`, `emotion`      |
  * | studio (ElevenLabs) | `stability`, `clarity`, `style`   |
+ * | expressive (Fish Audio) | ninguno                       |
+ *
+ * En `expressive` la emoción se escribe en `text`, entre corchetes: `[emocionado]`, `[susurrando]`.
  */
 export interface SpeechAdvancedParams {
   /** standard. 0–100 (50). */
@@ -40,6 +43,7 @@ export interface SpeechAdvancedParams {
 }
 
 export interface SpeechGenerateAudioRequest {
+  /** En la calidad `expressive` admite emociones entre corchetes: `[emocionado]`, `[susurrando]`. */
   text: string;
   language_code: string;
   /** Exactamente uno de `voice_id` y `provider_voice_id`. */
@@ -258,8 +262,8 @@ export interface SpeechTtsConfig {
 
 export interface SpeechProvider {
   id: string;
-  name: "inworld" | "minimax" | "elevenlabs" | (string & {});
-  label: "Standard" | "Premium" | "Studio" | (string & {});
+  name: "inworld" | "minimax" | "elevenlabs" | "fishaudio" | (string & {});
+  label: "Standard" | "Premium" | "Studio" | "Expressive" | (string & {});
   description: string;
 }
 

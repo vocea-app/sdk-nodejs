@@ -213,6 +213,21 @@ describe("speech.models, providers y countries", () => {
   });
 });
 
+describe("calidad expressive", () => {
+  it("el proveedor fishaudio llega con su etiqueta", async () => {
+    const provider = { id: "p4", name: "fishaudio", label: "Expressive", description: "d" };
+    const { c } = one(200, [provider]);
+    expect(await c.speech.providers.list()).toEqual([provider]);
+  });
+
+  it("generate envía las emociones entre corchetes tal cual y sin advanced_params", async () => {
+    const { c, last } = one(201, { id: "a1" });
+    const text = "[emocionado] Hola [susurrando] adiós";
+    await c.speech.audios.generate({ text, language_code: "es", provider_voice_id: "pv1" });
+    expect(last().json()).toEqual({ text, language_code: "es", provider_voice_id: "pv1" });
+  });
+});
+
 describe("params avanzados", () => {
   it("valores por omisión", () => {
     expect(standardParams()).toEqual({ expressiveness: 50 });

@@ -171,6 +171,21 @@ Notas:
   | | `volume` | 0–100 | 50 |
   | | `emotion` | `neutral`, `happy`, `sad`, `angry`, `fearful`, `surprised`, `disgusted`, `whisper` | `neutral` |
   | `studio` (ElevenLabs) | `stability` / `clarity` / `style` | 0–100 | 50 / 75 / 0 |
+  | `expressive` (Fish Audio) | ninguno | | |
+
+  **Expressive** no tiene parámetros avanzados: la emoción se escribe en el propio texto, entre corchetes, por
+  ejemplo `[emocionado]` o `[susurrando]`.
+- **Calidades**: Standard, Premium, Studio y Expressive, para voces del catálogo y clonadas. La decide el
+  `tts_model_id`; `speech.providers.list()` devuelve las disponibles (Expressive es el proveedor `fishaudio`).
+
+  ```ts
+  await vocea.speech.audios.generate({
+    text: "[emocionado] ¡Llegó tu pedido! [susurrando] Es una sorpresa.",
+    language_code: "es",
+    provider_voice_id: voice.id,            // una voz con providerName "fishaudio"
+    tts_model_id: model.id,                 // un modelo de Expressive, de speech.models.list()
+  });
+  ```
 
 - `clone` necesita `name`, de 1 a 20 muestras (`audio_sample`; 10 s a 5 min en total) y al menos un
   `providerIds` (ids de `speech.providers.list()`). Clonar es gratis. Una organización en prueba recibe
@@ -448,6 +463,12 @@ La CI corre todo en Node 22 y ejecuta además el `dist` construido (`scripts/ver
 llamada real (`VOCEA_E2E_CALL_TO`) y el checkout (`VOCEA_E2E_CHECKOUT=1`) son opcionales y explícitos.
 
 ## Cambios
+
+### 1.2.0
+
+- Calidad **Expressive** (proveedor `fishaudio`) para voces del catálogo, clonadas y generación de audio. La
+  emoción se escribe en el texto, entre corchetes; no tiene parámetros avanzados.
+- `SpeechProvider.name` y `.label` incluyen `"fishaudio"` y `"Expressive"`.
 
 ### 1.1.0
 
